@@ -1,0 +1,14 @@
+.local/
+.env
+.env.*
+node_modules/
+.next/
+app/generated/
+next-env.d.ts
+*.tsbuildinfo
+*.log
+*.dump
+*.pem
+*.key
+__pycache__/
+.DS_Store

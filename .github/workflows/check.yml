@@ -1,0 +1,40 @@
+name: Verificar VisionNestDM+
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  clean-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Dependencias del entorno desechable
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y postgresql redis-server redis-tools
+          pg_config --bindir >> "$GITHUB_PATH"
+      - name: Instalar y probar
+        run: |
+          set -euo pipefail
+          python3 manage.py init-demo
+          python3 manage.py install
+          python3 manage.py test
+          python3 manage.py run &
+          launcher=$!
+          trap 'kill -TERM "$launcher" 2>/dev/null || true' EXIT
+          for i in {1..35}; do
+            if python3 manage.py doctor; then break; fi
+            sleep 2
+          done
+          python3 manage.py doctor
+          python3 manage.py smoke
+          kill -TERM "$launcher"
+          wait "$launcher"
+          trap - EXIT
+          python3 manage.py backup
+          python3 manage.py restore-demo

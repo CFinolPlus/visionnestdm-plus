@@ -1,0 +1,19 @@
+import {prisma} from "@/lib/db/client";
+import {base} from "@/lib/portal";
+import {canManageWorkspace,getCurrentWorkspaceContext} from "@/lib/workspace-access";
+import {randomUUID} from "node:crypto";
+import {revalidatePath} from "next/cache";
+import Link from "next/link";
+export default async function Funnel({searchParams}:{searchParams:Promise<{c?:string,p?:string}>}){
+ const ctx=await getCurrentWorkspaceContext(); if(!ctx||!canManageWorkspace(ctx.role))return <p>Se requiere una cuenta administradora.</p>;
+ async function create(form:FormData){"use server";const a=await getCurrentWorkspaceContext();if(!a||!canManageWorkspace(a.role))throw Error("No autorizado");const title=String(form.get("title")??"").trim(),body=String(form.get("body")??"").trim();if(!title||title.length>120||!body||body.length>10000)throw Error("Revisa los campos");await prisma.$executeRaw`INSERT INTO vn_gift(id,workspace,title,body) VALUES(${randomUUID()},${a.workspaceId},${title},${body})`;revalidatePath("/embudo")}
+ const gifts=await prisma.$queryRaw<{id:string,title:string}[]>`SELECT id,title FROM vn_gift WHERE workspace=${ctx.workspaceId} ORDER BY title`;
+ const rows=await prisma.$queryRaw<{id:string,name:string,n:number,l:number,m:number,converted:number}[]>`SELECT a.id,a.name,count(v.ticket)::int n,count(DISTINCT v.lead)::int l,count(DISTINCT v.lead) FILTER(WHERE l.marketing)::int m,count(v.registered)::int converted FROM "Automation" a LEFT JOIN vn_visit v ON v.campaign=a.id LEFT JOIN vn_lead l ON l.id=v.lead WHERE a."workspaceId"=${ctx.workspaceId} GROUP BY a.id ORDER BY a."createdAt" DESC`;
+ const q=await searchParams,offset=Math.max(0,Math.min(100000,Number(q.p)||0)|0)*50;
+ const details=q.c?await prisma.$queryRaw<{email:string,title:string,marketing:boolean,date:Date}[]>`SELECT l.email,g.title,l.marketing,min(v.registered) date FROM vn_visit v JOIN vn_lead l ON l.id=v.lead JOIN vn_gift g ON g.id=v.gift WHERE l.workspace=${ctx.workspaceId} AND v.campaign=${q.c} GROUP BY l.id,g.id ORDER BY min(v.registered) DESC,l.id,g.id LIMIT 51 OFFSET ${offset}`:[];
+ return <main className="space-y-6"><h1 className="text-2xl font-bold">Recursos y leads</h1><form action={create} className="panel grid gap-3 p-4"><h2>Crear un regalo</h2><label>Título <input name="title" maxLength={120} required className="border p-2"/></label><label>Contenido que se entrega <textarea name="body" required maxLength={10000} className="block w-full border p-2"/></label><button className="rounded border p-2">Guardar recurso</button></form>
+ <section><h2>Catálogo</h2><p>Pega la URL del recurso como destino del botón de tu campaña. El acceso del visitante se genera al pulsar el botón.</p>{gifts.map(g=><p key={g.id}>{g.title}: <code>{base()}/regalo/{g.id}</code></p>)}</section>
+ <section><h2>Comparar campañas</h2><p>Conversión = aperturas del botón del recurso que terminaron en un registro / aperturas totales de ese botón. No es una venta ni una tasa de personas únicas.</p>
+ <table className="w-full text-left"><thead><tr>{["Campaña","Aperturas","Leads únicos","Aceptan email","Conversión"].map(x=><th key={x}>{x}</th>)}</tr></thead><tbody>{rows.map(x=><tr key={x.id}><td><Link href={"/embudo?c="+x.id}>{x.name}</Link></td><td>{x.n}</td><td>{x.l}</td><td>{x.m}</td><td>{x.n?(x.converted*100/x.n).toFixed(1)+" %":"—"}</td></tr>)}</tbody></table></section>
+ {q.c&&<section><h2>Contactos y recursos de la campaña</h2>{details.slice(0,50).map(x=><p key={x.email+":"+x.title+":"+x.date.toISOString()}>{x.email} · {x.title} · {x.date.toISOString().slice(0,10)} · Email: {x.marketing?"sí":"no"}</p>)}{!details.length&&<p>Sin registros en esta página.</p>}{offset>0&&<Link href={"/embudo?c="+encodeURIComponent(q.c)+"&p="+(offset/50-1)}>Anterior </Link>}{details.length>50&&<Link href={"/embudo?c="+encodeURIComponent(q.c)+"&p="+(offset/50+1)}>Siguiente</Link>}</section>}</main>
+}
